@@ -23,6 +23,8 @@ function buildFallbackAnalysis(match) {
   const homeScore = Number(match?.home?.score ?? 0);
   const awayScore = Number(match?.away?.score ?? 0);
   const totalGoals = homeScore + awayScore;
+  const ggAchieved = homeScore > 0 && awayScore > 0;
+  const over25Achieved = totalGoals >= 3;
   const statusDesc = String(match?.statusDesc || "").toLowerCase();
   const isSecondHalf = statusDesc.includes("2nd") || statusDesc.includes("second");
 
@@ -61,31 +63,25 @@ function buildFallbackAnalysis(match) {
   }
 
   let over25 = 52;
-  if (totalGoals >= 3) {
-    over25 = 88;
+  if (over25Achieved) {
+    over25 = 100;
   } else if (match?.statusType === "inprogress") {
     const base = 36 + totalGoals * 21 + (isSecondHalf ? 6 : -4);
     over25 = clamp(base, 25, 84);
-  } else {
-    over25 = 51;
   }
 
   let bttsYes = 50;
-  if (homeScore > 0 && awayScore > 0) {
-    bttsYes = 86;
+  if (ggAchieved) {
+    bttsYes = 100;
   } else if (match?.statusType === "inprogress") {
-    if (totalGoals === 0) {
-      bttsYes = isSecondHalf ? 36 : 47;
-    } else {
-      bttsYes = isSecondHalf ? 41 : 53;
-    }
-  } else {
-    bttsYes = 50;
+    bttsYes = totalGoals === 0 ? (isSecondHalf ? 36 : 47) : (isSecondHalf ? 41 : 53);
   }
 
   return {
     disclaimer:
       "قراءة إحصائية تقديرية مبنية على المعطيات والنتيجة الحالية وليست توقعاً مضموناً.",
+    over25Achieved,
+    ggAchieved,
     probabilities: {
       homeWin,
       draw,
@@ -115,15 +111,22 @@ module.exports = async function handler(req, res) {
       return res.status(400).json({ error: "بيانات المباراة مطلوبة" });
     }
 
-    const cacheKey = `${match.id}_${match.home?.score ?? ""}_${match.away?.score ?? ""}_${match.statusType}_${match.statusDesc || ""}`;
+    const homeScore = Number(match?.home?.score ?? 0);
+    const awayScore = Number(match?.away?.score ?? 0);
+    const totalGoals = homeScore + awayScore;
+    const ggAchieved = homeScore > 0 && awayScore > 0;
+    const over25Achieved = totalGoals >= 3;
+
+    const cacheKey = `${match.id}_${homeScore}_${awayScore}_${match.statusType}_${match.statusDesc || ""}`;
     const cached = analysisCache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < ANALYSIS_TTL_MS) {
       return res.status(200).json({ source: "cache", analysis: cached.data });
     }
 
+    const fallback = buildFallbackAnalysis(match);
     const geminiKey = process.env.GEMINI_API_KEY;
+
     if (!geminiKey) {
-      const fallback = buildFallbackAnalysis(match);
       analysisCache.set(cacheKey, { timestamp: Date.now(), data: fallback });
       return res.status(200).json({ source: "statistical-baseline", analysis: fallback });
     }
@@ -160,24 +163,24 @@ module.exports = async function handler(req, res) {
     );
 
     if (!aiRes.ok) {
-      const fallback = buildFallbackAnalysis(match);
       return res.status(200).json({ source: "fallback-after-error", analysis: fallback });
     }
 
     const aiJson = await aiRes.json();
     const rawText = aiJson?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
     const parsed = JSON.parse(rawText);
-    const fallback = buildFallbackAnalysis(match);
 
     const finalAnalysis = {
       disclaimer:
         "تقدير تقريبي مبني على الذكاء الاصطناعي والبيانات المتاحة لأغراض التحليل فقط وليس ضماناً.",
+      over25Achieved,
+      ggAchieved,
       probabilities: {
         homeWin: Number(parsed.homeWin ?? fallback.probabilities.homeWin),
         draw: Number(parsed.draw ?? fallback.probabilities.draw),
         awayWin: Number(parsed.awayWin ?? fallback.probabilities.awayWin),
-        over25: Number(parsed.over25 ?? fallback.probabilities.over25),
-        bttsYes: Number(parsed.bttsYes ?? fallback.probabilities.bttsYes)
+        over25: over25Achieved ? 100 : Number(parsed.over25 ?? fallback.probabilities.over25),
+        bttsYes: ggAchieved ? 100 : Number(parsed.bttsYes ?? fallback.probabilities.bttsYes)
       },
       summary: parsed.summary || fallback.summary
     };
