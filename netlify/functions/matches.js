@@ -50,7 +50,6 @@ function normalizeAllEvents(events = []) {
 function extractEventsArray(rawData) {
   if (!rawData || typeof rawData !== "object") return [];
   if (Array.isArray(rawData.events)) return rawData.events;
-  if (Array.isArray(rawData.popularEvents)) return rawData.popularEvents;
   if (Array.isArray(rawData.results)) return rawData.results;
   if (Array.isArray(rawData.data)) return rawData.data;
   return [];
@@ -78,8 +77,8 @@ exports.handler = async function (event) {
 
     const params = event.queryStringParameters || {};
     const date = params.date || new Date().toISOString().slice(0, 10);
-    const country = (params.country || "GB").trim().toUpperCase();
-    const cacheKey = `${date}__${country}`;
+    const countryFilter = (params.country || "").trim().toUpperCase();
+    const cacheKey = `${date}__${countryFilter || "ALL"}`;
 
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
@@ -89,43 +88,68 @@ exports.handler = async function (event) {
         body: JSON.stringify({
           source: "cache",
           date,
-          country,
           events: cached.data
         })
       };
     }
 
-    const endpointPath = `/api/v1/sport/football/${encodeURIComponent(
-      country
-    )}/popular-events/${encodeURIComponent(date)}`;
+    const allRawEvents = [];
+    const maxPages = 3;
 
-    const url = `https://${apiHost}${endpointPath}`;
+    for (let page = 1; page <= maxPages; page++) {
+      const endpointPath = `/api/v1/sport/football/${encodeURIComponent(
+        date
+      )}/events/${page}`;
+      const url = `https://${apiHost}${endpointPath}`;
 
-    const response = await fetch(url, {
-      method: "GET",
-      headers: {
-        "X-RapidAPI-Key": apiKey,
-        "X-RapidAPI-Host": apiHost
+      const response = await fetch(url, {
+        method: "GET",
+        headers: {
+          "X-RapidAPI-Key": apiKey,
+          "X-RapidAPI-Host": apiHost
+        }
+      });
+
+      if (!response.ok) {
+        if (page === 1) {
+          const errorText = await response.text();
+          return {
+            statusCode: response.status,
+            headers,
+            body: JSON.stringify({
+              error: "فشل جلب البيانات من المزود",
+              requestedUrl: url,
+              providerStatus: response.status,
+              details: errorText.slice(0, 400)
+            })
+          };
+        }
+        break;
       }
-    });
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      return {
-        statusCode: response.status,
-        headers,
-        body: JSON.stringify({
-          error: "فشل جلب البيانات من المزود",
-          requestedUrl: url,
-          providerStatus: response.status,
-          details: errorText.slice(0, 400)
-        })
-      };
+      const rawData = await response.json();
+      const pageEvents = extractEventsArray(rawData);
+
+      if (pageEvents.length === 0) {
+        break;
+      }
+
+      allRawEvents.push(...pageEvents);
+
+      if (rawData.hasNextPage === false) {
+        break;
+      }
     }
 
-    const rawData = await response.json();
-    const rawEvents = extractEventsArray(rawData);
-    const normalized = normalizeAllEvents(rawEvents);
+    const filteredRaw = countryFilter
+      ? allRawEvents.filter((ev) => {
+          const alpha2 = (ev.tournament?.category?.alpha2 || "").toUpperCase();
+          const catName = (ev.tournament?.category?.name || "").toUpperCase();
+          return alpha2 === countryFilter || catName === countryFilter;
+        })
+      : allRawEvents;
+
+    const normalized = normalizeAllEvents(filteredRaw);
 
     cache.set(cacheKey, {
       timestamp: Date.now(),
@@ -138,7 +162,6 @@ exports.handler = async function (event) {
       body: JSON.stringify({
         source: "api",
         date,
-        country,
         count: normalized.length,
         events: normalized
       })
