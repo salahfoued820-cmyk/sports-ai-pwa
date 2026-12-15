@@ -156,15 +156,21 @@ function render() {
         analysisHtml = `<div class="analysis-box">${analysisState.error}</div>`;
       } else if (analysisState?.data) {
         const p = analysisState.data.probabilities;
+        const hNum = Number(ev.home?.score ?? 0);
+        const aNum = Number(ev.away?.score ?? 0);
+        const isGGDone = Boolean(analysisState.data.ggAchieved) || (hNum > 0 && aNum > 0);
+        const isOver25Done = Boolean(analysisState.data.over25Achieved) || ((hNum + aNum) >= 3);
+        const ngProb = isGGDone ? 0 : Math.max(5, Math.min(95, 100 - Number(p.bttsYes || 50)));
+
         analysisHtml = `
           <div class="analysis-box">
             <div class="prob-grid">
               <div class="prob-pill">فوز 1: <strong>${p.homeWin}%</strong></div>
               <div class="prob-pill">تعادل: <strong>${p.draw}%</strong></div>
               <div class="prob-pill">فوز 2: <strong>${p.awayWin}%</strong></div>
-              <div class="prob-pill">Over 2.5: <strong>${p.over25}%</strong></div>
-              <div class="prob-pill">GG: <strong>${p.bttsYes}%</strong></div>
-              <div class="prob-pill">الحالة: <strong>${ev.statusType}</strong></div>
+              <div class="prob-pill">Over 2.5: <strong>${isOver25Done ? "تحقق ✓" : `${p.over25}%`}</strong></div>
+              <div class="prob-pill">GG: <strong>${isGGDone ? "تحقق ✓" : `${p.bttsYes}%`}</strong></div>
+              <div class="prob-pill">NG: <strong>${ngProb}%</strong></div>
             </div>
             <div>${analysisState.data.summary}</div>
             <div class="disclaimer">${analysisState.data.disclaimer}</div>
