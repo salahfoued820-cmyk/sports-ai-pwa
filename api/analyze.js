@@ -15,68 +15,87 @@ function strengthScore(name = "") {
   return BIG_CLUBS.some((club) => lower.includes(club.toLowerCase())) ? 1 : 0;
 }
 
+function clamp(val, min, max) {
+  return Math.max(min, Math.min(max, Math.round(val)));
+}
+
 function buildFallbackAnalysis(match) {
   const homeScore = Number(match?.home?.score ?? 0);
   const awayScore = Number(match?.away?.score ?? 0);
   const totalGoals = homeScore + awayScore;
+  const statusDesc = String(match?.statusDesc || "").toLowerCase();
+  const isSecondHalf = statusDesc.includes("2nd") || statusDesc.includes("second");
 
   let homeWin = 40;
   let draw = 28;
   let awayWin = 32;
 
   if (match?.statusType === "inprogress") {
-    if (homeScore > awayScore) {
-      homeWin = 64;
-      draw = 21;
-      awayWin = 15;
-    } else if (awayScore > homeScore) {
-      homeWin = 16;
-      draw = 21;
-      awayWin = 63;
+    const diff = homeScore - awayScore;
+    if (diff > 0) {
+      homeWin = clamp(62 + diff * 10 + (isSecondHalf ? 8 : 0), 55, 92);
+      awayWin = clamp(18 - diff * 5 - (isSecondHalf ? 5 : 0), 4, 28);
+      draw = Math.max(4, 100 - homeWin - awayWin);
+    } else if (diff < 0) {
+      const absDiff = Math.abs(diff);
+      awayWin = clamp(62 + absDiff * 10 + (isSecondHalf ? 8 : 0), 55, 92);
+      homeWin = clamp(18 - absDiff * 5 - (isSecondHalf ? 5 : 0), 4, 28);
+      draw = Math.max(4, 100 - homeWin - awayWin);
     } else {
-      homeWin = 36;
-      draw = 34;
-      awayWin = 30;
+      draw = isSecondHalf ? 38 : 31;
+      homeWin = clamp(33 - (isSecondHalf ? 3 : 0), 22, 42);
+      awayWin = Math.max(15, 100 - homeWin - draw);
     }
   } else {
     const hStr = strengthScore(match?.home?.name);
     const aStr = strengthScore(match?.away?.name);
     if (aStr > hStr) {
-      homeWin = 22;
-      draw = 24;
-      awayWin = 54;
+      homeWin = 21;
+      draw = 23;
+      awayWin = 56;
     } else if (hStr > aStr) {
-      homeWin = 55;
-      draw = 25;
+      homeWin = 56;
+      draw = 24;
       awayWin = 20;
     }
   }
 
-  const over25 =
-    match?.statusType === "inprogress"
-      ? Math.min(88, Math.max(35, totalGoals * 22 + 25))
-      : 54;
+  let over25 = 52;
+  if (totalGoals >= 3) {
+    over25 = 88;
+  } else if (match?.statusType === "inprogress") {
+    const base = 36 + totalGoals * 21 + (isSecondHalf ? 6 : -4);
+    over25 = clamp(base, 25, 84);
+  } else {
+    over25 = 51;
+  }
 
-  const btts =
-    homeScore > 0 && awayScore > 0
-      ? 78
-      : match?.statusType === "inprogress"
-      ? 56
-      : 52;
+  let bttsYes = 50;
+  if (homeScore > 0 && awayScore > 0) {
+    bttsYes = 86;
+  } else if (match?.statusType === "inprogress") {
+    if (totalGoals === 0) {
+      bttsYes = isSecondHalf ? 36 : 47;
+    } else {
+      bttsYes = isSecondHalf ? 41 : 53;
+    }
+  } else {
+    bttsYes = 50;
+  }
 
   return {
     disclaimer:
-      "قراءة إحصائية تقريبية مبنية على المعطيات المتاحة وليست توقعاً مضموناً.",
+      "قراءة إحصائية تقديرية مبنية على المعطيات والنتيجة الحالية وليست توقعاً مضموناً.",
     probabilities: {
       homeWin,
       draw,
       awayWin,
       over25,
-      bttsYes: btts
+      bttsYes
     },
     summary: `قراءة تقديرية لمواجهة ${match?.home?.name || "الفريق الأول"} ضد ${
       match?.away?.name || "الفريق الثاني"
-    } في بطولة ${match?.leagueName || "البطولة"} بناءً على حالة اللقاء والمعطيات الحالية.`
+    } (${homeScore}:${awayScore}) في بطولة ${match?.leagueName || "البطولة"} حسب حالة اللقاء الحالية.`
   };
 }
 
@@ -96,7 +115,7 @@ module.exports = async function handler(req, res) {
       return res.status(400).json({ error: "بيانات المباراة مطلوبة" });
     }
 
-    const cacheKey = `${match.id}_${match.home?.score ?? ""}_${match.away?.score ?? ""}_${match.statusType}`;
+    const cacheKey = `${match.id}_${match.home?.score ?? ""}_${match.away?.score ?? ""}_${match.statusType}_${match.statusDesc || ""}`;
     const cached = analysisCache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < ANALYSIS_TTL_MS) {
       return res.status(200).json({ source: "cache", analysis: cached.data });
@@ -110,7 +129,8 @@ module.exports = async function handler(req, res) {
     }
 
     const prompt = `
-أنت محلل رياضي إحصائي. بناءً على بيانات المباراة التالية وقوة الفريقين والبطولة والحالة الحالية، أعطِ نسباً تقريبية منطقية ومجموعها 100 لـ (homeWin, draw, awayWin) ونسبتين تقريبيتين لـ (over25, bttsYes) وشرحاً قصيراً بالعربية (سطران كحد أقصى).
+أنت محلل رياضي إحصائي. حلل المباراة التالية بناءً على اسم الفريقين ومستواهما والبطولة والنتيجة الحالية وحالة الشوط.
+أعطِ نسباً تقريبية منطقية ومجموعها 100 لـ (homeWin, draw, awayWin) ونسبتين تقريبيتين لـ (over25, bttsYes) وشرحاً قصيراً بالعربية (سطران كحد أقصى).
 أجب بصيغة JSON فقط بدون أي نص إضافي:
 {
   "homeWin": number,
@@ -147,18 +167,19 @@ module.exports = async function handler(req, res) {
     const aiJson = await aiRes.json();
     const rawText = aiJson?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
     const parsed = JSON.parse(rawText);
+    const fallback = buildFallbackAnalysis(match);
 
     const finalAnalysis = {
       disclaimer:
         "تقدير تقريبي مبني على الذكاء الاصطناعي والبيانات المتاحة لأغراض التحليل فقط وليس ضماناً.",
       probabilities: {
-        homeWin: Number(parsed.homeWin ?? 40),
-        draw: Number(parsed.draw ?? 30),
-        awayWin: Number(parsed.awayWin ?? 30),
-        over25: Number(parsed.over25 ?? 55),
-        bttsYes: Number(parsed.bttsYes ?? 52)
+        homeWin: Number(parsed.homeWin ?? fallback.probabilities.homeWin),
+        draw: Number(parsed.draw ?? fallback.probabilities.draw),
+        awayWin: Number(parsed.awayWin ?? fallback.probabilities.awayWin),
+        over25: Number(parsed.over25 ?? fallback.probabilities.over25),
+        bttsYes: Number(parsed.bttsYes ?? fallback.probabilities.bttsYes)
       },
-      summary: parsed.summary || buildFallbackAnalysis(match).summary
+      summary: parsed.summary || fallback.summary
     };
 
     analysisCache.set(cacheKey, { timestamp: Date.now(), data: finalAnalysis });
