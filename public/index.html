@@ -3,10 +3,37 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f172a" />
   <title>النتائج والتحليل الرياضي</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/styles.css" />
 </head>
-<body style="font-family: system-ui; background: #0b1120; color: #fff; text-align: center; padding: 40px;">
-  <h1>مرحباً بك في المنصة الرياضية</h1>
-  <p>تم إنشاء أول ملف بنجاح داخل المستودع.</p>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>النتائج والتحليل الرياضي</h1>
+      <p class="subtitle">جميع الدوريات والكؤوس + نسب تقريبية وشرح</p>
+    </div>
+    <button id="notifyBtn" class="btn-outline" type="button">تفعيل التنبيهات</button>
+  </header>
+
+  <section class="controls">
+    <input id="dateInput" type="date" />
+    <input id="countryInput" type="text" placeholder="رمز الدولة (مثال: ES, GB, FR)" />
+    <input id="searchInput" type="search" placeholder="ابحث عن فريق أو بطولة..." />
+    <button id="loadBtn" class="btn-primary" type="button">جلب المباريات</button>
+  </section>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="all" type="button">الكل</button>
+    <button class="tab" data-tab="live" type="button">مباشر</button>
+    <button class="tab" data-tab="favorites" type="button">المفضلة</button>
+  </nav>
+
+  <div id="statusBar" class="status-bar">جاهز لتحميل المباريات...</div>
+
+  <main id="matchesContainer" class="matches-container"></main>
+
+  <script src="/app.js"></script>
 </body>
 </html>
