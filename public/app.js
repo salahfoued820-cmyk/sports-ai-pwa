@@ -145,6 +145,8 @@ function render() {
       const analysisState = state.analyses[ev.id];
       const homeScore = ev.home.score ?? "-";
       const awayScore = ev.away.score ?? "-";
+      const minuteLabel =
+        ev.minute !== null && ev.minute !== undefined ? ` · ${ev.minute}'` : "";
 
       const card = document.createElement("div");
       card.className = "match-card";
@@ -180,7 +182,7 @@ function render() {
 
       card.innerHTML = `
         <div class="match-top">
-          <span>${ev.statusDesc || ev.statusType}</span>
+          <span>${ev.statusDesc || ev.statusType}${minuteLabel}</span>
           <span>${ev.roundName || ""}</span>
         </div>
         <div class="match-row">
