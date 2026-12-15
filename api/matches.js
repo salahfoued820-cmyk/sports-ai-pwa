@@ -1,6 +1,27 @@
 const cache = new Map();
 const CACHE_TTL_MS = 60 * 1000;
 
+function computeMatchMinute(ev) {
+  if (ev.status?.type !== "inprogress") return null;
+
+  const directMin = ev.time?.played ?? ev.minute ?? null;
+  if (typeof directMin === "number" && Number.isFinite(directMin) && directMin >= 0) {
+    return Math.min(120, Math.floor(directMin));
+  }
+
+  const periodStart = ev.time?.currentPeriodStartTimestamp;
+  if (!periodStart || typeof periodStart !== "number") return null;
+
+  const elapsedMinutes = Math.floor((Date.now() / 1000 - periodStart) / 60);
+  if (elapsedMinutes < 0) return null;
+
+  const desc = String(ev.status?.description || "").toLowerCase();
+  const isSecondHalf = desc.includes("2nd") || desc.includes("second");
+  const baseMinute = isSecondHalf ? 45 : 0;
+
+  return Math.min(120, baseMinute + elapsedMinutes);
+}
+
 function normalizeAllEvents(events = []) {
   return events.map((ev) => {
     const ut = ev.tournament?.uniqueTournament || {};
@@ -25,6 +46,7 @@ function normalizeAllEvents(events = []) {
         (ev.roundInfo?.round ? `الجولة ${ev.roundInfo.round}` : ""),
       statusType: ev.status?.type || "unknown",
       statusDesc: ev.status?.description || "",
+      minute: computeMatchMinute(ev),
       startTimestamp: ev.startTimestamp || null,
       home: {
         id: home.id,
