@@ -47,6 +47,15 @@ function normalizeAllEvents(events = []) {
   });
 }
 
+function extractEventsArray(rawData) {
+  if (!rawData || typeof rawData !== "object") return [];
+  if (Array.isArray(rawData.events)) return rawData.events;
+  if (Array.isArray(rawData.popularEvents)) return rawData.popularEvents;
+  if (Array.isArray(rawData.results)) return rawData.results;
+  if (Array.isArray(rawData.data)) return rawData.data;
+  return [];
+}
+
 exports.handler = async function (event) {
   const headers = {
     "Content-Type": "application/json; charset=utf-8",
@@ -55,21 +64,21 @@ exports.handler = async function (event) {
 
   try {
     const apiKey = process.env.RAPIDAPI_KEY;
-    const apiHost = process.env.RAPIDAPI_HOST;
+    const apiHost = process.env.RAPIDAPI_HOST || "sportapi7.p.rapidapi.com";
 
-    if (!apiKey || !apiHost) {
+    if (!apiKey) {
       return {
         statusCode: 500,
         headers,
         body: JSON.stringify({
-          error: "يرجى ضبط RAPIDAPI_KEY و RAPIDAPI_HOST في متغيرات البيئة"
+          error: "يرجى ضبط RAPIDAPI_KEY في متغيرات البيئة"
         })
       };
     }
 
     const params = event.queryStringParameters || {};
     const date = params.date || new Date().toISOString().slice(0, 10);
-    const country = (params.country || "").trim();
+    const country = (params.country || "GB").trim().toUpperCase();
     const cacheKey = `${date}__${country}`;
 
     const cached = cache.get(cacheKey);
@@ -80,14 +89,15 @@ exports.handler = async function (event) {
         body: JSON.stringify({
           source: "cache",
           date,
+          country,
           events: cached.data
         })
       };
     }
 
-    const endpointPath = country
-      ? `/api/v1/sport/football/${encodeURIComponent(country)}/${encodeURIComponent(date)}`
-      : `/api/v1/sport/football/scheduled-events/${encodeURIComponent(date)}`;
+    const endpointPath = `/api/v1/sport/football/${encodeURIComponent(
+      country
+    )}/popular-events/${encodeURIComponent(date)}`;
 
     const url = `https://${apiHost}${endpointPath}`;
 
@@ -106,18 +116,15 @@ exports.handler = async function (event) {
         headers,
         body: JSON.stringify({
           error: "فشل جلب البيانات من المزود",
-          details: errorText.slice(0, 300)
+          requestedUrl: url,
+          providerStatus: response.status,
+          details: errorText.slice(0, 400)
         })
       };
     }
 
     const rawData = await response.json();
-    const rawEvents = Array.isArray(rawData.events)
-      ? rawData.events
-      : Array.isArray(rawData.results)
-      ? rawData.results
-      : [];
-
+    const rawEvents = extractEventsArray(rawData);
     const normalized = normalizeAllEvents(rawEvents);
 
     cache.set(cacheKey, {
@@ -131,6 +138,7 @@ exports.handler = async function (event) {
       body: JSON.stringify({
         source: "api",
         date,
+        country,
         count: normalized.length,
         events: normalized
       })
